@@ -13,12 +13,12 @@ the base system.
   for fast-moving tools (`claude-code`, `sandbox-runtime`).
 - `home.nix`: general packages and programs.
 - `claude.nix`: the sandboxed `claude` wrapper and Claude Code settings.
-- `scripts/devenv-gate.sh`: shows a diff of a project's `.envrc`/`*.nix`/
-  `flake.lock` and asks for approval before loading it on the host. Used by
-  `claude` and `dev`. Do not add ways to skip the prompt.
 - `templates/python/`: per-project dev shell template
-  (`nix flake init -t ~/dotfile#python`). Keep it free of `shellHook`: it is
-  evaluated outside the agent sandbox.
+  (`nix flake init -t ~/dotfile#python`). Keep its `shellHook` to plain
+  `export`s: it runs on the host, outside the agent sandbox.
+
+Keep it simple: the user chose plain `nix develop` + `claude` over direnv
+or approval scripts. Don't reintroduce them unless asked.
 
 ## Rules
 

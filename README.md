@@ -7,9 +7,8 @@ and nothing drifts: if it isn't in this repo, it isn't installed.
 | File | What it does |
 | --- | --- |
 | `flake.nix` | Inputs (stable `nixos-26.11` + `home-manager/release-26.11`, `nixos-unstable` for fast-moving tools) and the username |
-| `home.nix` | Everyday packages, git, direnv + nix-direnv, the `dev` command |
+| `home.nix` | Everyday packages and git |
 | `claude.nix` | Claude Code, always launched inside Anthropic's sandbox runtime (`srt`) |
-| `scripts/devenv-gate.sh` | Approval step before a project's dev environment is loaded |
 | `templates/python/` | Starter dev shell for Python projects |
 
 ## Prerequisites
@@ -71,7 +70,7 @@ would need nested user namespaces, which weakens the boundary.
 | --- | --- |
 | Unreadable | `~/.ssh`, `~/.kube`, `~/.gnupg`, `~/.config/gh`, `~/.config/sops` |
 | Writable | the current project directory, `~/.claude`, `~/.claude.json`, `/tmp` |
-| Write-protected | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.claude/plugins`; in the project: `.direnv/` |
+| Write-protected | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.claude/plugins` |
 | Network | allow-list in `claude.nix` (Anthropic, GitHub, package registries, common docs) |
 
 The write-protected paths are global config that can run code on the next
@@ -109,65 +108,42 @@ review changes with git.
 
 ## Per-project dev environments
 
-Each project gets its own dev environment: a Nix dev shell (tools and system
-libraries, pinned by `flake.lock`) plus, for Python, a venv managed by `uv`
-(pinned by `uv.lock`). Nothing is installed globally.
-
-[direnv](https://direnv.net) is the glue: it reads a project's `.envrc` and
-exports what it describes (`use flake` = "load this flake's dev shell") into a
-command's environment. nix-direnv caches the result in `.direnv/` so loading is
-instant after the first time.
-
-### Day to day
+Each project gets its own Nix dev shell (tools and system libraries, pinned by
+`flake.lock`) plus, for Python, a venv managed by `uv` (pinned by `uv.lock`).
+Nothing is installed globally.
 
 ```bash
-# new project
+# new Python project
 mkdir myproj && cd myproj && git init
 nix flake init -t ~/dotfile#python && git add -A
 
-claude      # Claude, inside the dev shell and the sandbox
-dev         # your own shell inside the dev shell (exit to leave)
+nix develop       # enter the dev shell (python, uv)
+uv init           # pyproject.toml
+uv add requests   # creates .venv and uv.lock
+claude            # Claude inherits the dev shell, inside the sandbox
 ```
 
-The first time, and whenever `.envrc`, a `.nix` file or `flake.lock` changed,
-both commands show you a diff and ask before loading it. Approving is one `y`.
+Nix can't run inside the sandbox (it would need the Nix daemon's socket), so
+Claude can't load tools itself. When it needs one, it adds it to `flake.nix`
+and asks you to restart:
 
-When Claude needs a new tool, it adds it to `flake.nix` and asks you to restart.
-Type `/exit`, then `claude -c` to continue the same conversation; you see the
-diff, approve, and the tool is there. Python packages need no restart:
-`uv add` writes only to `.venv`, `pyproject.toml` and `uv.lock`.
+```bash
+/exit             # leave claude
+exit              # leave the old dev shell
+nix develop       # re-enter with the new tool
+claude -c         # continue the same conversation
+```
 
-### Why the approval step
+Python packages need no restart: `uv add` writes only to `.venv`,
+`pyproject.toml` and `uv.lock`.
 
-Nix can't run inside the sandbox: it needs the Nix daemon's Unix socket, and on
-Linux srt can only block all Unix sockets or none (allowing them would also
-open D-Bus and the systemd user session, a way out of the sandbox). So the dev
-environment is loaded on the host just before the sandbox starts, and
-`.envrc` plus the flake are code that runs there. Claude may edit them, so
-`devenv-gate` shows you exactly what changed before anything runs.
+**Review before re-entering.** `flake.nix` runs on your machine, outside the
+sandbox, when you run `nix develop`, like any other project script you run
+yourself (tests, `Makefile`, git hooks). Glance at `git diff` first.
 
-- What it checks: `.envrc`, every `*.nix` file and `flake.lock` (skipping
-  `.git`, `.direnv`, `.venv`, `node_modules`, `.cache`). Approved copies are
-  kept in `~/.local/state/devenv-gate/`, outside the sandbox.
-- On approval it deletes `.direnv/` so nix-direnv rebuilds its cache from the
-  approved files. `.direnv/` is also write-protected during sessions, because
-  nix-direnv runs that cache on the host.
-- Not covered: files the flake or `.envrc` pull in that aren't `.nix`
-  (`builtins.readFile ./script.sh`, `source_env other`). If an approved diff
-  adds a reference like that, that file becomes part of what you trust.
-- Don't approve while another `claude` session is running in the same project:
-  it could change the files between your review and the load.
-- Run `claude` and `dev` from the project root (where `.envrc` is).
-- Automatic loading on `cd` is off for the same reason: the shell hook would
-  run an edited flake without showing you the diff. If you added
-  `eval "$(direnv hook bash)"` to `~/.bashrc` yourself, remove it.
+Template notes:
 
-### Python template notes
-
-- Nix provides `python` and `uv`; uv is told to use that python and never
-  download its own.
-- `.envrc` sets `VIRTUAL_ENV` and `PATH` instead of sourcing
-  `.venv/bin/activate`, which the agent can modify.
+- uv is told to use the Nix python and never download its own.
 - uv's cache lives in `.cache/uv` because `~/.cache` isn't writable in the
   sandbox. Other tools that cache under `~/.cache` (npm, cargo, ...) need the
   same treatment.
