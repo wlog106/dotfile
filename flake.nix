@@ -34,5 +34,11 @@
         extraSpecialArgs = { inherit unstable username; };
         modules = [ ./home.nix ./claude.nix ];
       };
+
+      # `nix flake init -t ~/dotfile#python` in a new project
+      templates.python = {
+        path = ./templates/python;
+        description = "Python dev shell (python + uv) wired for direnv and the sandboxed claude";
+      };
     };
 }

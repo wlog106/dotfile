@@ -69,7 +69,7 @@ would need nested user namespaces, which weakens the boundary.
 | --- | --- |
 | Unreadable | `~/.ssh`, `~/.kube`, `~/.gnupg`, `~/.config/gh`, `~/.config/sops` |
 | Writable | the current project directory, `~/.claude`, `~/.claude.json`, `/tmp` |
-| Write-protected | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.claude/plugins` |
+| Write-protected | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.claude/plugins`; in the project: `.envrc`, `flake.nix`, `flake.lock` |
 | Network | open (`allowedDomains = [ "*" ]`) |
 
 The write-protected paths are global config that can run code on the next
@@ -78,6 +78,9 @@ editing `claude.nix`, not with `/config`. Global `CLAUDE.md`, skills, commands
 and agents stay writable, and project `.claude/` folders are not restricted
 beyond srt's built-in protections (which block project `.claude/commands`,
 `.claude/agents`, `.mcp.json` and git hooks).
+
+The project's `.envrc`, `flake.nix` and `flake.lock` are write-protected
+because the wrapper loads them outside the sandbox (see below).
 
 ### Verify after the first switch
 
@@ -104,12 +107,48 @@ review changes with git.
 
 ## Per-project dev environments
 
-Use a `flake.nix` dev shell per project with direnv, instead of installing
-toolchains globally:
+Each project gets its own Nix dev shell, loaded by direnv. Nothing is
+installed globally, and Claude Code runs inside the same environment.
+
+### New Python project
 
 ```bash
-echo "use flake" > .envrc && direnv allow
+mkdir myproj && cd myproj && git init
+nix flake init -t ~/dotfile#python   # flake.nix, .envrc, .gitignore
+git add -A && direnv allow
+uv init                              # pyproject.toml
+uv add requests                      # creates .venv and uv.lock
 ```
 
-For Python, let Nix provide `python` and `uv`, and let `uv` manage packages in
-`.venv` with `uv.lock`.
+Nix provides `python` and `uv` (pinned by `flake.lock`); `uv` manages Python
+packages in `.venv` (pinned by `uv.lock`). Commit both lock files.
+
+### How `claude` uses it
+
+The wrapper runs `direnv exec "$PWD" srt ... claude`, so every session starts
+with the dev shell and venv on `PATH`, however you launch it:
+
+1. direnv loads `.envrc` (and nix-direnv the flake) **on the host**, because
+   nix can't run inside the sandbox.
+2. srt starts with that environment; Claude's `python`, `uv`, `pytest` are the
+   project's, and `VIRTUAL_ENV` points at `.venv`.
+
+Consequences:
+
+- **An `.envrc` you haven't `direnv allow`ed stops `claude` from starting.**
+  That is on purpose; review it, then allow it.
+- **Claude can't change the dev shell.** `.envrc`, `flake.nix` and
+  `flake.lock` are write-protected, since they run outside the sandbox on the
+  next launch (direnv re-asks for approval when `.envrc` changes, but not for
+  the flake). To add a tool, edit `flake.nix` yourself (or let Claude propose
+  the diff in chat), then restart `claude`.
+- **Python packages are fine:** `uv add`/`uv sync` write only to `.venv`,
+  `pyproject.toml` and `uv.lock`. The template keeps uv's cache in
+  `.cache/uv` because `~/.cache` isn't writable in the sandbox. Other tools
+  that cache under `~/.cache` (npm, cargo, ...) need the same treatment.
+- **The template never sources `.venv/bin/activate`**, which the agent can
+  modify; it only sets `VIRTUAL_ENV` and `PATH`.
+- The environment is captured at launch. After changing the flake, restart
+  `claude`.
+- Write-protection only applies to files that exist when `claude` starts, in
+  the directory it starts in. Start `claude` from the project root.

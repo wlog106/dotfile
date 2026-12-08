@@ -13,6 +13,9 @@ the base system.
   for fast-moving tools (`claude-code`, `sandbox-runtime`).
 - `home.nix`: general packages and programs.
 - `claude.nix`: the sandboxed `claude` wrapper and Claude Code settings.
+- `templates/python/`: per-project dev shell template
+  (`nix flake init -t ~/dotfile#python`). Keep it free of `shellHook`: it is
+  evaluated outside the agent sandbox.
 
 ## Rules
 

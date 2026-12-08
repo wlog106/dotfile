@@ -28,18 +28,32 @@ let
         "${home}/.claude/settings.local.json"
         "${home}/.claude/hooks"
         "${home}/.claude/plugins"
+        # The project's dev environment is evaluated by the wrapper OUTSIDE
+        # srt on the next launch (direnv runs .envrc, nix-direnv evaluates the
+        # flake, including any shellHook). If the agent could edit these, it
+        # could run code unsandboxed. direnv re-asks for `direnv allow` when
+        # .envrc changes, but NOT when flake.nix/flake.lock change.
+        # Relative to the directory claude is started in.
+        "./.envrc"
+        "./flake.nix"
+        "./flake.lock"
       ];
     };
   });
 
-  # The ONLY `claude` on your PATH: always launched inside srt.
+  # The ONLY `claude` on your PATH: always launched inside srt, and inside the
+  # project's direnv environment (nix dev shell + venv) when it has an .envrc.
   claude = pkgs.writeShellScriptBin "claude" ''
     mkdir -p "$HOME/.claude/hooks" "$HOME/.claude/plugins"
     [ -f "$HOME/.claude/settings.local.json" ] || echo '{}' > "$HOME/.claude/settings.local.json"
     [ -f "$HOME/.claude.json" ] || echo '{}' > "$HOME/.claude.json"
     # srt needs socat + ripgrep on PATH; bwrap comes from Fedora (/usr/bin/bwrap)
     export PATH=${lib.makeBinPath [ pkgs.socat pkgs.ripgrep ]}:$PATH
-    exec ${unstable.sandbox-runtime}/bin/srt --settings ${srtSettings} \
+    # Load the environment on the host first: nix can't run inside srt (the
+    # daemon socket is blocked). With no .envrc above $PWD this is a no-op;
+    # an .envrc that isn't `direnv allow`ed makes this fail instead of loading.
+    exec ${pkgs.direnv}/bin/direnv exec "$PWD" \
+      ${unstable.sandbox-runtime}/bin/srt --settings ${srtSettings} \
       ${unstable.claude-code}/bin/claude "$@"
   '';
 in {
