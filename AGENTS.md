@@ -13,6 +13,12 @@ the base system.
   for fast-moving tools (`claude-code`, `sandbox-runtime`).
 - `home.nix`: general packages and programs.
 - `claude.nix`: the sandboxed `claude` wrapper and Claude Code settings.
+- `templates/python/`: per-project dev shell template
+  (`nix flake init -t ~/dotfile#python`). Keep its `shellHook` to plain
+  `export`s: it runs on the host, outside the agent sandbox.
+
+Keep it simple: the user chose plain `nix develop` + `claude` over direnv
+or approval scripts. Don't reintroduce them unless asked.
 
 ## Rules
 
@@ -36,6 +42,10 @@ the base system.
   the current one.
 - **Unfree packages** are allowed one by one in the `unfree` predicate in
   `flake.nix`; never set `allowUnfree = true`.
+- **Network allow-list.** srt rejects `"*"` and top-level wildcards; add
+  specific domains or `*.example.com` patterns only.
+- **srt argument parsing.** Keep the `--` before the wrapped command in the
+  `claude` wrapper, or srt eats claude's `-c`/`-d`/`-s` flags.
 - **Keep the README in sync** when commands, files or the sandbox policy change.
 
 ## Style

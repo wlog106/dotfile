@@ -7,8 +7,9 @@ and nothing drifts: if it isn't in this repo, it isn't installed.
 | File | What it does |
 | --- | --- |
 | `flake.nix` | Inputs (stable `nixos-26.11` + `home-manager/release-26.11`, `nixos-unstable` for fast-moving tools) and the username |
-| `home.nix` | Everyday packages, git, direnv + nix-direnv |
+| `home.nix` | Everyday packages and git |
 | `claude.nix` | Claude Code, always launched inside Anthropic's sandbox runtime (`srt`) |
+| `templates/python/` | Starter dev shell for Python projects |
 
 ## Prerequisites
 
@@ -70,7 +71,7 @@ would need nested user namespaces, which weakens the boundary.
 | Unreadable | `~/.ssh`, `~/.kube`, `~/.gnupg`, `~/.config/gh`, `~/.config/sops` |
 | Writable | the current project directory, `~/.claude`, `~/.claude.json`, `/tmp` |
 | Write-protected | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.claude/plugins` |
-| Network | open (`allowedDomains = [ "*" ]`) |
+| Network | allow-list in `claude.nix` (Anthropic, GitHub, package registries, common docs) |
 
 The write-protected paths are global config that can run code on the next
 launch (hooks, MCP servers, permission rules). Change global settings by
@@ -79,37 +80,70 @@ and agents stay writable, and project `.claude/` folders are not restricted
 beyond srt's built-in protections (which block project `.claude/commands`,
 `.claude/agents`, `.mcp.json` and git hooks).
 
+**Network:** srt only supports an allow-list; it rejects `"*"`. WebSearch runs
+on Anthropic's servers and always works. WebFetch, git, uv and npm can only
+reach the listed domains. When something is blocked, add the domain to
+`allowedDomains` in `claude.nix` and switch.
+
 ### Verify after the first switch
 
 ```bash
-# open network actually works ("*" as a wildcard is not yet verified).
-# Uses the same policy file the wrapper uses.
-policy=$(grep -o '/nix/store/[^ ]*srt-claude.json' "$(which claude)")
-nix shell nixpkgs#sandbox-runtime -c srt --debug --settings "$policy" curl -sI https://example.com
-
-# arguments pass through the wrapper
-claude -p "say hi"
+claude -p "say hi"     # starts, and flags pass through to claude
 ```
 
 Then, inside a `claude` session, ask it to `cat ~/.ssh/*.pub`: it must fail.
-If `"*"` turns out not to work, replace it with an explicit domain list in
-`claude.nix`; `srt --debug` shows which domains get blocked.
+To see what the sandbox blocks, run a command under the same policy:
+
+```bash
+policy=$(grep -o '/nix/store/[^ ]*srt-claude.json' "$(which claude)")
+nix shell nixpkgs#sandbox-runtime -c srt --debug --settings "$policy" -- curl -sI https://example.com
+```
 
 ### Limits
 
 The sandbox limits what Claude can reach. It does not stop it from changing
-or deleting files inside the project you run it in, and with an open network
-anything it can read could be sent out. Keep secrets in a `denyRead` path and
+or deleting files inside the project you run it in, and anything it can read
+could be sent to an allowed domain. Keep secrets in a `denyRead` path and
 review changes with git.
 
 ## Per-project dev environments
 
-Use a `flake.nix` dev shell per project with direnv, instead of installing
-toolchains globally:
+Each project gets its own Nix dev shell (tools and system libraries, pinned by
+`flake.lock`) plus, for Python, a venv managed by `uv` (pinned by `uv.lock`).
+Nothing is installed globally.
 
 ```bash
-echo "use flake" > .envrc && direnv allow
+# new Python project
+mkdir myproj && cd myproj && git init
+nix flake init -t ~/dotfile#python && git add -A
+
+nix develop       # enter the dev shell (python, uv)
+uv init           # pyproject.toml
+uv add requests   # creates .venv and uv.lock
+claude            # Claude inherits the dev shell, inside the sandbox
 ```
 
-For Python, let Nix provide `python` and `uv`, and let `uv` manage packages in
-`.venv` with `uv.lock`.
+Nix can't run inside the sandbox (it would need the Nix daemon's socket), so
+Claude can't load tools itself. When it needs one, it adds it to `flake.nix`
+and asks you to restart:
+
+```bash
+/exit             # leave claude
+exit              # leave the old dev shell
+nix develop       # re-enter with the new tool
+claude -c         # continue the same conversation
+```
+
+Python packages need no restart: `uv add` writes only to `.venv`,
+`pyproject.toml` and `uv.lock`.
+
+**Review before re-entering.** `flake.nix` runs on your machine, outside the
+sandbox, when you run `nix develop`, like any other project script you run
+yourself (tests, `Makefile`, git hooks). Glance at `git diff` first.
+
+Template notes:
+
+- uv is told to use the Nix python and never download its own.
+- uv's cache lives in `.cache/uv` because `~/.cache` isn't writable in the
+  sandbox. Other tools that cache under `~/.cache` (npm, cargo, ...) need the
+  same treatment.

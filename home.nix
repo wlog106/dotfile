@@ -13,12 +13,6 @@
     # kubectl k9s kubernetes-helm   # add your DevOps tools as you go
   ];
 
-  # Per-project dev shells: `echo "use flake" > .envrc && direnv allow`
-  programs.direnv = {
-    enable = true;
-    nix-direnv.enable = true;
-  };
-
   programs.git = {
     enable = true;
     settings.user = {
