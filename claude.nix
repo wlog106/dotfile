@@ -42,6 +42,10 @@ let
         "stackoverflow.com"
         "*.stackexchange.com"
       ];
+      # Required by srt's schema. Denied entries win over allowedDomains; we
+      # don't need any, because anything not allowed above is already denied
+      # (the CLI has no "ask" fallback).
+      deniedDomains = [ ];
       allowLocalBinding = false;
     };
     filesystem = {
